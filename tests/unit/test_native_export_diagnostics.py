@@ -31,7 +31,7 @@ class NativeExportDiagnostics(unittest.TestCase):
                 cwd=tmp, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
 
-    def execute(self, rows, nm_stdout='0000000000001234 T _native_answer\n', section_flags=None, extra_bytes=b''):
+    def execute(self, rows, nm_stdout='0000000000001234 T _native_answer\n', section_flags=None, extra_bytes=b'', candidate=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             published = root / 'publish'; published.mkdir()
@@ -41,7 +41,7 @@ class NativeExportDiagnostics(unittest.TestCase):
                     data = struct.pack('<IIIIIIII', 0xfeedfacf, 0x0100000c, 0, kind, 1, 152, 0, 0)
                     data += struct.pack('<II16sQQQQiiII', 0x19, 152, b'__TEXT', 0x1000, 0x1000, 0, 0, 5, 5, 1, 0)
                     data += struct.pack('<16s16sQQIIIIIIII', b'__managedcode', b'__TEXT', 0x1234, 0x40, 0, 2, 0, 0, section_flags, 0, 0, 0)
-                (published / name).write_bytes(data+extra_bytes)
+                (published / name).write_bytes((data if candidate is None else candidate)+extra_bytes)
             assembly = root / 'Answer.dll'; assembly.write_bytes(b'stand-in managed compiler input')
             (root / 'Answer.ilc.rsp').write_text('stand-in response graph')
             spec = dict(assembly='Answer', exports=['native_answer'], system='aarch64-darwin', library='libanswer.dylib', name='answer')

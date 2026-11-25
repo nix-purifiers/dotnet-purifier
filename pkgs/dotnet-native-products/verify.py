@@ -33,6 +33,96 @@ def retain_failed_candidates(candidates):
                 'data':base64.b64encode(data[index*32768:(index+1)*32768]).decode('ascii')},
                 separators=(',',':')),flush=True)
 
+def nm_provider():
+    provider={'selected':shutil.which('nm')}
+    if provider['selected']:
+        try:
+            resolved=Path(provider['selected']).resolve(strict=True)
+            provider['resolved']=str(resolved)
+            if resolved.stat().st_size<=64*1024*1024:
+                digest=hashlib.sha256()
+                with resolved.open('rb') as file:
+                    for block in iter(lambda:file.read(65536),b''): digest.update(block)
+                provider['sha256']=digest.hexdigest()
+            else: provider['hashNotComputed']='provider exceeds 64 MiB diagnostic bound'
+        except OSError as error: provider['inspectionError']=str(error)[:1024]
+    return provider
+
+def executable_section_symbols(data, stdout, requested):
+    """Bind nm's ambiguous S classification to external, file-backed code nlists."""
+    rows={}
+    for line in stdout.splitlines():
+        fields=line.split()
+        if len(fields)==3 and fields[1]=='S' and fields[2].removeprefix('_') in requested:
+            try: value=int(fields[0],16)
+            except ValueError: continue
+            rows.setdefault(fields[2],[]).append(value)
+    if not rows: return {}
+    def require(condition):
+        assert condition, 'invalid Mach-O executable-symbol metadata'
+    require(len(data)>=32)
+    require(data[:4]==b'\xcf\xfa\xed\xfe' and struct.unpack_from('<I',data,4)[0]==0x0100000c
+            and struct.unpack_from('<I',data,12)[0]==6)
+    count,size=struct.unpack_from('<II',data,16)
+    end=32+size
+    require(end<=len(data) and count<=size//8)
+    offset=32; sections=[]; table=None
+    for _ in range(count):
+        require(offset+8<=end)
+        command,length=struct.unpack_from('<II',data,offset)
+        require(length>=8 and length%8==0 and offset+length<=end)
+        if command==0x19:
+            require(length>=72)
+            segment,vm,vmsize,fileoff,filesize,maxprot,prot,nsections,_=struct.unpack_from('<16sQQQQiiII',data,offset+8)
+            require(72+nsections*80==length and fileoff+filesize<=len(data))
+            require(vm+vmsize<=1<<64 and 0<=prot<=7 and 0<=maxprot<=7 and prot&~maxprot==0)
+            for index in range(nsections):
+                row=offset+72+index*80
+                name,owner,address,nbytes,position=struct.unpack_from('<16s16sQQI',data,row)
+                flags=struct.unpack_from('<I',data,row+64)[0]
+                require(address+nbytes<=1<<64)
+                sections.append((name,owner,address,nbytes,position,flags,segment,vm,vmsize,fileoff,filesize,prot))
+        elif command==2:
+            require(length==24 and table is None)
+            table=struct.unpack_from('<IIII',data,offset+8)
+        offset+=length
+    require(offset==end)
+    if table is None: return {}
+    symoff,nsyms,stroff,strsize=table
+    require(symoff>=end and symoff+nsyms*16<=len(data) and stroff>=end and stroff+strsize<=len(data))
+    require(symoff+nsyms*16<=stroff or stroff+strsize<=symoff)
+    for section in sections:
+        position,nbytes,flags=section[4],section[3],section[5]
+        if flags&0xff not in (1,12,18) and nbytes:
+            require(position+nbytes<=symoff or symoff+nsyms*16<=position)
+            require(position+nbytes<=stroff or stroff+strsize<=position)
+    strings=data[stroff:stroff+strsize]; definitions={}
+    for index in range(nsyms):
+        string,kind,section,description,value=struct.unpack_from('<IBBHQ',data,symoff+index*16)
+        require(string<len(strings))
+        stop=strings.find(b'\0',string)
+        require(stop!=-1)
+        name=strings[string:stop].decode('utf-8')
+        if name in rows and not kind&0xe0 and kind&1:
+            definitions.setdefault(name,[]).append((kind,section,value))
+    accepted={}
+    for name,values in rows.items():
+        entries=definitions.get(name,[])
+        if len(values)!=1 or len(entries)!=1: continue
+        kind,index,value=entries[0]
+        if kind&0x10 or kind&0x0e!=0x0e or value!=values[0] or not 1<=index<=len(sections): continue
+        section,owner,address,nbytes,position,flags,segment,vm,vmsize,fileoff,filesize,prot=sections[index-1]
+        if not (prot&4 and prot&1 and not prot&2 and flags&0x80000000): continue
+        if flags&0xff in (1,12,18): continue
+        if not (owner==segment and vm<=address and address+nbytes<=vm+vmsize
+                and address<=value<address+nbytes and position>=end
+                and fileoff<=position and position+nbytes<=fileoff+filesize
+                and position+nbytes<=len(data) and position-fileoff==address-vm): continue
+        accepted[name.removeprefix('_')]={'symbol':name,'value':value,'sectionIndex':index,
+            'section':section.split(b'\0')[0].decode('ascii',errors='replace'),
+            'flags':flags,'segmentInitialProtection':prot,'nlistType':kind}
+    return accepted
+
 def section_diagnostics(data):
     """Observe Mach-O sections; malformed/large metadata never becomes acceptance."""
     try:
@@ -112,6 +202,14 @@ for path in published.rglob('*'):
                 failed_candidates.append((str(path.relative_to(published)),data))
             else:
                 diagnostic['candidateBytesSkipped']='candidate byte bound'
+
+        bindings=executable_section_symbols(data,result.stdout,set(spec['exports']))
+        symbols.update(bindings)
+        if bindings:
+            print('NATIVE_EXPORT_SECTION_BINDINGS '+json.dumps({'path':str(path.relative_to(published)),
+                'librarySHA256':hashlib.sha256(data).hexdigest(),'nmProvider':nm_provider(),
+                'nmArgv':result.args,'nmExitCode':result.returncode,
+                'bindings':bindings},sort_keys=True,separators=(',',':')),flush=True)
     else: continue
     diagnostic.update(nmArgv=result.args, nmExitCode=result.returncode,
         nmStdout=result.stdout[:32768], nmStderr=result.stderr[:4096],
@@ -128,18 +226,7 @@ if len(matches)!=1:
         # Do not let a best-effort transport error replace that original gate.
         retention_error=type(error).__name__
     # Report observations without changing candidate, architecture or export gates.
-    provider={'selected':shutil.which('nm')}
-    if provider['selected']:
-        try:
-            resolved=Path(provider['selected']).resolve(strict=True)
-            provider['resolved']=str(resolved)
-            if resolved.stat().st_size<=64*1024*1024:
-                digest=hashlib.sha256()
-                with resolved.open('rb') as file:
-                    for block in iter(lambda:file.read(65536),b''): digest.update(block)
-                provider['sha256']=digest.hexdigest()
-            else: provider['hashNotComputed']='provider exceeds 64 MiB diagnostic bound'
-        except OSError as error: provider['inspectionError']=str(error)[:1024]
+    provider=nm_provider()
     print('NATIVE_EXPORT_DIAGNOSTIC '+json.dumps({'system':spec['system'],
         'expectedExports':spec['exports'], 'matchingLibraries':len(matches),
         'filesSeen':diagnostic_files, 'filesRetained':len(diagnostics),
