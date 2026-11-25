@@ -164,6 +164,7 @@ for name in spec['exports']:
     assert not conventions or conventions==['System.Runtime.CompilerServices.CallConvCdecl'], 'export is not a platform C ABI: '+name
 
 matches=[]
+invalid_symbol_metadata=False
 diagnostics=[]
 failed_candidates=[]
 diagnostic_files=0
@@ -203,7 +204,12 @@ for path in published.rglob('*'):
             else:
                 diagnostic['candidateBytesSkipped']='candidate byte bound'
 
-        bindings=executable_section_symbols(data,result.stdout,set(spec['exports']))
+        try:
+            bindings=executable_section_symbols(data,result.stdout,set(spec['exports']))
+        except (AssertionError, UnicodeError, struct.error) as error:
+            invalid_symbol_metadata=True
+            diagnostic['symbolMetadataError']=type(error).__name__
+            bindings={}
         symbols.update(bindings)
         if bindings:
             print('NATIVE_EXPORT_SECTION_BINDINGS '+json.dumps({'path':str(path.relative_to(published)),
@@ -217,7 +223,7 @@ for path in published.rglob('*'):
         definedSymbolCount=len(symbols), selectedExportsFound=sorted(set(spec['exports']) & symbols),
         selectedExportsMissing=sorted(set(spec['exports']) - symbols))
     if set(spec['exports'])<=symbols: matches.append((path,symbols))
-if len(matches)!=1:
+if len(matches)!=1 or invalid_symbol_metadata:
     retention_error=None
     try:
         retain_failed_candidates(failed_candidates)
@@ -233,6 +239,7 @@ if len(matches)!=1:
         'filesOmitted':diagnostic_files-len(diagnostics),
         'nmProvider':provider, 'candidates':diagnostics,
         'candidateByteRetentionError':retention_error},separators=(',',':')),flush=True)
+assert not invalid_symbol_metadata, 'invalid Mach-O executable-symbol metadata'
 assert len(matches)==1, 'expected exactly one native library defining all selected owned exports'
 selected,symbols=matches[0]
 (out/'lib').mkdir(parents=True,exist_ok=True)

@@ -93,5 +93,17 @@ class MachOCodeExports(unittest.TestCase):
         self.assertIn('target does not match',error)
         self.assertIsNone(record)
 
+    def test_malformed_s_metadata_retains_bytes_and_fails_even_with_t(self):
+        malformed=candidate()
+        struct.pack_into('<I',malformed,20,4096)
+        case=diagnostics.NativeExportDiagnostics()
+        error,_,rows,record=case.execute([('Answer.dylib',6)],
+            '00001208 S _native_answer\n00001208 T _native_answer\n',candidate=malformed)
+        self.assertIn('invalid Mach-O executable-symbol metadata',error)
+        self.assertEqual(rows[0]['candidates'][0]['symbolMetadataError'],'AssertionError')
+        self.assertIn('NATIVE_EXPORT_BYTES_MANIFEST',case.last_output)
+        self.assertIn('NATIVE_EXPORT_BYTES_CHUNK',case.last_output)
+        self.assertIsNone(record)
+
 
 if __name__=='__main__': unittest.main()
