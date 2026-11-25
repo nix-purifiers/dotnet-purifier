@@ -15,7 +15,7 @@ def candidate(*, kind=15, section=1, value=0x1208, flags=0x80000400,
     data=bytearray(1024)
     struct.pack_into('<IIIIIIII',data,0,0xfeedfacf,cpu,0,6,3,248,0,0)
     struct.pack_into('<II16sQQQQiiII',data,32,0x19,152,b'__TEXT',0x1000,768,0,768,
-                     5,protection,1,0)
+                     7,protection,1,0)
     struct.pack_into('<16s16sQQIIIIIIII',data,104,b'__managedcode',b'__TEXT',
                      0x1200,64,position,2,0,0,flags,0,0,0)
     struct.pack_into('<II16sQQQQiiII',data,184,0x19,72,b'__LINKEDIT',0x1300,256,768,256,1,1,0,0)
