@@ -66,6 +66,9 @@
   clang,
   cctools,
   darwin,
+  # The provider for framework-dependent Darwin applications. An override can
+  # select another compatible store package or leave ICU selection to the app.
+  darwinAppLocalIcu ? darwin.ICU,
   apple-sdk,
   swiftPackages,
   krb5,
@@ -374,16 +377,24 @@ let
   '';
 
   # A framework-dependent executable runs on the nixpkgs .NET runtime.
+  stageDarwinIcu = stdenv.hostPlatform.isDarwin && darwinAppLocalIcu != null;
   mkFrameworkDependent =
     p:
     mkBuild p {
-      nativeBuildInputs = [ makeWrapper ];
+      nativeBuildInputs = [ makeWrapper ] ++ lib.optional stageDarwinIcu python3;
       installPhase = ''
         runHook preInstall
         ${dotnetSetup}
         ${publish p [ noApphost ]}
-        makeWrapper ${lib.getExe' (runtimeOf p) "dotnet"} "$out/bin/${p.assemblyName}" \
-          --add-flags "$out/lib/${p.name}/${p.assemblyName}.dll"
+        ${lib.optionalString stageDarwinIcu ''
+          icuVersion=$(python3 ${./darwin-app-local-icu.py} \
+            "$out/lib/${p.name}/${p.assemblyName}.runtimeconfig.json" ${lib.getLib darwinAppLocalIcu})
+          icuFlags=()
+          if [[ -n "$icuVersion" ]]; then
+            icuFlags=(--set-default DOTNET_SYSTEM_GLOBALIZATION_APPLOCALICU "$icuVersion")
+          fi
+        ''}makeWrapper ${lib.getExe' (runtimeOf p) "dotnet"} "$out/bin/${p.assemblyName}" \
+          --add-flags "$out/lib/${p.name}/${p.assemblyName}.dll"${lib.optionalString stageDarwinIcu '' "''${icuFlags[@]}"''}
         runHook postInstall
       '';
       meta.mainProgram = p.assemblyName;
