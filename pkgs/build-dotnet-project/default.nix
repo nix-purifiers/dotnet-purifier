@@ -394,7 +394,9 @@ let
             icuFlags=(--set-default DOTNET_SYSTEM_GLOBALIZATION_APPLOCALICU "$icuVersion")
           fi
         ''}makeWrapper ${lib.getExe' (runtimeOf p) "dotnet"} "$out/bin/${p.assemblyName}" \
-          --add-flags "$out/lib/${p.name}/${p.assemblyName}.dll"${lib.optionalString stageDarwinIcu '' "''${icuFlags[@]}"''}
+          --add-flags "$out/lib/${p.name}/${p.assemblyName}.dll"${lib.optionalString stageDarwinIcu (
+            " " + ''"''${icuFlags[@]}"''
+          )}
         runHook postInstall
       '';
       meta.mainProgram = p.assemblyName;
