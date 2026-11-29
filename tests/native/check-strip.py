@@ -22,9 +22,9 @@ for name in ('clang', 'nm'):
                        sha256=hashlib.sha256(resolved.read_bytes()).hexdigest())
 commands = []
 
-def run(argv):
+def run(argv, cwd):
     commands.append([str(x) for x in argv])
-    return subprocess.check_output(argv, text=True, stderr=subprocess.STDOUT)
+    return subprocess.check_output(argv, cwd=cwd, text=True, stderr=subprocess.STDOUT)
 
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
@@ -32,9 +32,12 @@ with tempfile.TemporaryDirectory() as temp:
     source.write_text('static __attribute__((noinline)) int strip_local(int x) { return x + 1; }\n'
                       '__attribute__((visibility("default"))) int strip_answer(void) { return strip_local(41); }\n')
     original = root / 'original.dylib'
-    run(['clang', '-g', '-O0', '-dynamiclib', '-Wl,-install_name,@rpath/strip-probe.dylib',
-         str(source), '-o', str(original)])
-    before = run(['nm', '-a', str(original)])
+    # Preserve debug symbols for the stripping check without embedding the
+    # random build directory in the dylib or the retained command list.
+    run(['clang', '-g', '-fdebug-compilation-dir=/build/strip-probe', '-O0',
+         '-dynamiclib', '-Wl,-install_name,@rpath/strip-probe.dylib',
+         source.name, '-o', original.name], root)
+    before = run(['nm', '-a', original.name], root)
     assert '_strip_local' in before and '_strip_answer' in before, before
     outputs = []
     for name, flags in [('plain', ['-x']), ('warning', ['-no_code_signature_warning', '-x'])]:
@@ -42,8 +45,9 @@ with tempfile.TemporaryDirectory() as temp:
         directory.mkdir()
         library = directory / 'probe.dylib'
         shutil.copyfile(original, library)
-        run([str(provider), *flags, str(library)])
-        after = run(['nm', '-a', str(library)])
+        relative = str(library.relative_to(root))
+        run([str(provider), *flags, relative], root)
+        after = run(['nm', '-a', relative], root)
         assert '_strip_local' not in after and '_strip_answer' in after, after
         call = ctypes.CDLL(str(library)).strip_answer
         call.restype = ctypes.c_int
@@ -53,6 +57,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert outputs[0] == outputs[1], 'warning-only flag changed output bytes'
     Path(sys.argv[2]).write_text(json.dumps(dict(
         provider=str(provider), providerSha256=hashlib.sha256(provider.read_bytes()).hexdigest(),
-        commands=commands, tools=tools, strippedSha256=outputs, warningFlagBytesEqual=True,
+        commands=commands, commandCwd='private strip fixture directory',
+        tools=tools, strippedSha256=outputs, warningFlagBytesEqual=True,
         localSymbolRemoved=True, exportedConsumerResult=42,
         scope='one native C fixture; NativeAOT consumers remain separate required checks'), indent=2) + '\n')
