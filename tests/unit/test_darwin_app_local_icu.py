@@ -60,6 +60,15 @@ class DarwinAppLocalIcuTests(unittest.TestCase):
         self.assertCountEqual(self.publish.iterdir(), [self.config, self.deps])
         self.assertEqual(self.deps.read_text(), json.dumps(self.manifest))
 
+    def test_package_with_matching_assembly_does_not_become_owner(self):
+        self.manifest["libraries"]["App/1.0.0"]["type"] = "package"
+        original = json.dumps(self.manifest)
+        self.deps.write_text(original)
+        with self.assertRaisesRegex(ValueError, "one active dependency entry"):
+            icu.stage(self.config, self.provider)
+        self.assertCountEqual(self.publish.iterdir(), [self.config, self.deps])
+        self.assertEqual(self.deps.read_text(), original)
+
     def test_conflict_missing_library_and_escape_leave_no_partial_links(self):
         last = self.names[-1]
         conflict = self.publish / last

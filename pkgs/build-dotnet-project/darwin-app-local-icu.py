@@ -17,7 +17,7 @@ def declare_native_icu(deps_text, assembly, library_names):
     target = model["targets"][model["runtimeTarget"]["name"]]
     owners = [key for key, assets in target.items()
               if assembly + ".dll" in assets.get("runtime", {})]
-    if len(owners) != 1:
+    if len(owners) != 1 or model["libraries"].get(owners[0], {}).get("type") != "project":
         raise ValueError(f"expected one active dependency entry for {assembly}.dll")
     for assets in target.values():
         existing = set(assets.get("native", {}))
