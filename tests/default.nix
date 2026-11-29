@@ -214,6 +214,15 @@ in
         DOTNET_PURIFIER_NATIVE_LINK_CONTEXT = ../pkgs/dotnet-native-products/link-context.py;
         DOTNET_PURIFIER_NATIVE_VERIFY = ../pkgs/dotnet-native-products/verify.py;
         DOTNET_PURIFIER_DARWIN_APP_LOCAL_ICU = ../pkgs/build-dotnet-project/darwin-app-local-icu.py;
+        DOTNET_PURIFIER_FRAMEWORK_APP_PHASES = builtins.toFile "framework-app-phases.json" (
+          builtins.unsafeDiscardStringContext (
+            builtins.toJSON {
+              darwin = pkgs.stdenv.hostPlatform.isDarwin;
+              App = current.packages.App.installPhase;
+              App11 = current.packages.App11.installPhase;
+            }
+          )
+        );
         DOTNET_PURIFIER_RUNTIME_IDENTITY_HELPER = ./runtime-identity.py;
         DOTNET_PURIFIER_BROWSER_RESOLVER = ./browser/resolve.py;
         DOTNET_PURIFIER_NATIVE_CACHE_HELPER = ./native/cache_prerequisites.py;

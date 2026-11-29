@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -70,3 +71,27 @@ class DarwinAppLocalIcuTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "one declared"):
             icu.stage(self.config, self.provider)
         self.assertEqual(list(self.publish.iterdir()), [self.config])
+
+
+class FrameworkAppWrapperTests(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("DOTNET_PURIFIER_FRAMEWORK_APP_PHASES"),
+                         "requires generated phases from the Nix check")
+    def test_generated_wrapper_keeps_app_argument_and_optional_icu_flags(self):
+        path = Path(os.environ["DOTNET_PURIFIER_FRAMEWORK_APP_PHASES"])
+        model = json.loads(path.read_text())
+        for name in ("App", "App11"):
+            phase = model[name]
+            command = phase[phase.index("makeWrapper "):phase.index("runHook postInstall")]
+            self.assertEqual("darwin-app-local-icu.py" in phase, model["darwin"])
+            for flags in ([], ["--set-default", "DOTNET_SYSTEM_GLOBALIZATION_APPLOCALICU", "78.1"]):
+                with self.subTest(app=name, flags=flags):
+                    actual = subprocess.check_output([
+                        "bash", "-c",
+                        'makeWrapper() { printf "%s\\0" "$@"; }\n'
+                        'icuFlags=("$@")\nout=/fixture\n' + command,
+                        "wrapper-test", *flags,
+                    ]).decode().split("\0")[:-1]
+                    expected = ["--add-flags", f"/fixture/lib/{name}/{name}.dll"]
+                    if model["darwin"]:
+                        expected += flags
+                    self.assertEqual(actual[1:], [f"/fixture/bin/{name}", *expected])
