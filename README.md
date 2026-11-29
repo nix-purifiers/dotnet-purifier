@@ -322,12 +322,7 @@ lockfile in a flake of your own instead, run `lock` with
 `--lockfile <path>` and pass the file to the builder as `lockFile`, with
 FluentValidation as the `src` of the flake.
 
-## Credits
-
-The purifier idea was inspired by nixcloud's
-[cargo (libnix)](https://github.com/nixcloud/cargo).
-
-### NativeAOT shared-library projections
+## NativeAOT shared-library projections
 
 A class library which declares `PublishAot=true` and `NativeLib=Shared` can
 be selected explicitly after capture:
@@ -371,7 +366,7 @@ The checks exercise independent source revisions, a captured NuGet library,
 managed allocation and garbage collection, C/C++ callers, ctypes/CFFI, and
 Java FFM through the published Java library path.
 
-### Browser WebAssembly resources
+## Browser WebAssembly resources
 
 Select captured browser projects explicitly when building:
 
@@ -423,3 +418,8 @@ host RID. Capture conformance keeps both raw locks and their native SDK
 observations, validates their hashes through the Nix reader, and requires
 byte-identical repeated captures within each SDK profile. Cross-host captures
 can therefore retain different RIDs and content hashes.
+
+## Credits
+
+The purifier idea was inspired by nixcloud's
+[cargo (libnix)](https://github.com/nixcloud/cargo).
