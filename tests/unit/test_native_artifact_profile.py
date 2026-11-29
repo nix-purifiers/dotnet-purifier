@@ -99,6 +99,7 @@ class NativeRelockIntegration(unittest.TestCase):
             replay = repo / 'native-replay'
             replay.mkdir()
             producer = repo / 'producer'
+            cached_inputs = ['/nix/store/mock-swift-dev', '/nix/store/mock-apple-sdk']
             native_proof = producer / 'native-proof'
             native_proof.mkdir(parents=True)
             (replay / 'proof.json').write_text(json.dumps([{'producer': str(producer)}]))
@@ -114,6 +115,8 @@ class NativeRelockIntegration(unittest.TestCase):
                 if command[0] == 'git':
                     return old_bytes
                 if command[:2] == ['nix', 'eval']:
+                    if command[-1].startswith('map toString (let'):
+                        return json.dumps(cached_inputs)
                     if command[-1] == 'map toString':
                         return json.dumps([str(producer)])
                     if command[-1] == 'builtins.currentSystem':
@@ -123,6 +126,8 @@ class NativeRelockIntegration(unittest.TestCase):
                     return json.dumps({'Properties': {'NETCoreSdkVersion': 'test-sdk',
                         'NETCoreSdkPortableRuntimeIdentifier': 'osx-arm64'}})
                 if command[:2] == ['nix', 'path-info']:
+                    if '--recursive' in command:
+                        return json.dumps({p: {'narHash': 'simulated-hash'} for p in cached_inputs})
                     return json.dumps({str(producer): {'narHash': 'simulated-hash'}})
                 if command[:2] == ['nix', 'build']:
                     if replay_fails:
@@ -131,6 +136,9 @@ class NativeRelockIntegration(unittest.TestCase):
                 raise AssertionError(('unexpected external command', command))
 
             def run(command, **kwargs):
+                if command[:2] == ['nix', 'copy']:
+                    self.assertEqual(command, ['nix', 'copy', '--from', 'https://cache.nixos.org', *cached_inputs])
+                    return subprocess.CompletedProcess(command, 0, '', '')
                 if 'lock' in command:
                     Path(command[-1]).write_bytes(first_bytes)
                 else:
@@ -141,13 +149,17 @@ class NativeRelockIntegration(unittest.TestCase):
             with patch('sys.argv', argv), patch.dict('sys.modules', artifact_profile=profile, cache_prerequisites=cache), \
                  patch('subprocess.check_output', side_effect=check_output), \
                  patch('subprocess.run', side_effect=run):
-                with patch('platform.system', return_value='Darwin' if darwin_receipts else 'Linux'):
+                with patch('platform.system', return_value='Darwin' if darwin_receipts else 'Linux'), \
+                     patch('sys.platform', 'darwin' if darwin_receipts else 'linux'):
                     if replay_fails:
                         with self.assertRaises(subprocess.CalledProcessError):
                             runpy.run_path(os.environ['DOTNET_PURIFIER_NATIVE_RELOCK_PROFILE'], run_name='__main__')
                     else:
                         runpy.run_path(os.environ['DOTNET_PURIFIER_NATIVE_RELOCK_PROFILE'], run_name='__main__')
+            prerequisite_receipt = json.loads((out / 'link-prerequisites/cache-prerequisites.json').read_text())
+            self.assertEqual(prerequisite_receipt['status'], 'cached' if darwin_receipts else 'not-required')
             if darwin_receipts:
+                self.assertEqual(prerequisite_receipt['paths'], cached_inputs)
                 if not replay_fails:
                     self.assertTrue((out / 'native-consumer-proof-0.json').is_file())
                 for name in ('link-environment.json', 'dotnet-info.txt', 'native-link.log', 'deployment.json'):
