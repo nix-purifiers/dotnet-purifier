@@ -85,6 +85,39 @@ class NativeDeployment(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, 'Mach-O64'):
                 link.macho(path)
 
+    def test_macho_install_identity_drives_alias_and_pkg_config_rpath(self):
+        name = b'@rpath/Answer.dylib\0'
+        name += bytes(-len(name) % 8)
+        identity = struct.pack('<IIIIII', 13, 24 + len(name), 24, 0, 0, 0) + name
+        build_version = struct.pack('<IIIIII', 50, 24, 1, 14 << 16, 14 << 16, 0)
+        commands = identity + build_version
+        header = struct.pack('<IiiIIIII', 0xfeedfacf, 0x100000c, 0, 6, 2, len(commands), 0, 0)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            library = root / 'libanswer.dylib'
+            binary = header + commands
+            library.write_bytes(binary)
+            pc = root / 'answer.pc'
+            original = 'Name: answer\nLibs: -L${libdir} -lanswer\n'
+            pc.write_text(original)
+            install_name = link.macho(library)['installName']
+            for unsafe in (None, '/tmp/Answer.dylib', '@rpath/../Answer.dylib', '@rpath/.dylib'):
+                with self.assertRaises(AssertionError):
+                    link.stage_linker_contract(library, pc, unsafe)
+            alias = root / 'Answer.dylib'
+            alias.write_bytes(b'foreign')
+            with self.assertRaisesRegex(AssertionError, 'collision'):
+                link.stage_linker_contract(library, pc, install_name)
+            self.assertEqual(pc.read_text(), original)
+            self.assertEqual(alias.read_bytes(), b'foreign')
+            alias.unlink()
+            receipt = link.stage_linker_contract(library, pc, install_name)
+            self.assertEqual(receipt['installName'], '@rpath/Answer.dylib')
+            self.assertEqual(alias.readlink(), Path('libanswer.dylib'))
+            self.assertEqual(alias.read_bytes(), binary)
+            self.assertEqual(library.read_bytes(), binary)
+            self.assertIn('Libs: -L${libdir} -lanswer -Wl,-rpath,${libdir}\n', pc.read_text())
+
     def test_context_survives_failed_capture_and_failure_output(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, SDKROOT='/host/sdk'), \
              patch.object(link, 'dependency_metadata', return_value=self.context()['dependencies']):

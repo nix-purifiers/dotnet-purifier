@@ -29,6 +29,7 @@ def macho(path):
     assert cpu in (0x100000c, 0x1000007), ('expected Darwin64 architecture', str(path), cpu)
     assert 32 + size <= len(header), ('load commands exceed header bound', str(path))
     minimum = None
+    install_name = None
     loads = []
     offset = 32
     for _ in range(count):
@@ -40,6 +41,13 @@ def macho(path):
             name_offset = struct.unpack_from('<I', data, 8)[0]
             assert 24 <= name_offset < length
             loads.append(data[name_offset:].split(b'\0', 1)[0].decode())
+        elif code == 13:  # LC_ID_DYLIB
+            assert install_name is None and length >= 24, 'invalid dylib identity command'
+            name_offset = struct.unpack_from('<I', data, 8)[0]
+            assert 24 <= name_offset < length, 'invalid dylib identity offset'
+            name, separator, _ = data[name_offset:].partition(b'\0')
+            assert separator and name, 'unterminated or empty dylib identity'
+            install_name = name.decode()
         elif code == 50:
             system, raw_minimum = struct.unpack_from('<II', data, 8)
             assert system == 1, ('not macOS', str(path), system)
@@ -48,7 +56,31 @@ def macho(path):
             minimum = packed_version(struct.unpack_from('<I', data, 8)[0])
         offset += length
     assert offset == 32 + size and minimum is not None, str(path)
-    return {'minimumMacOS': minimum, 'loads': loads, 'cpuType': cpu}
+    result = {'minimumMacOS': minimum, 'loads': loads, 'cpuType': cpu}
+    if install_name is not None:
+        result['installName'] = install_name
+    return result
+
+
+def stage_linker_contract(library, pkg_config, install_name):
+    prefix = '@rpath/'
+    assert install_name and install_name.startswith(prefix), 'expected @rpath dylib identity'
+    basename = install_name[len(prefix):]
+    assert basename.endswith('.dylib') and '/' not in basename and basename != '.dylib', (
+        'dylib identity must name a library directly under @rpath', install_name)
+    alias = library.with_name(basename)
+    flags = pkg_config.read_text().splitlines(keepends=True)
+    indexes = [i for i, line in enumerate(flags) if line.startswith('Libs: ')]
+    assert len(indexes) == 1, 'expected one pkg-config Libs field'
+    index = indexes[0]
+    flags[index] = flags[index].rstrip('\n') + ' -Wl,-rpath,${libdir}\n'
+    if alias != library:
+        if alias.exists() or alias.is_symlink():
+            assert not alias.is_symlink() and alias.samefile(library), ('dylib alias collision', alias)
+        else:
+            alias.symlink_to(library.name)
+    pkg_config.write_text(''.join(flags))
+    return {'installName': install_name, 'lookupBasename': basename, 'pkgConfigRpath': '${libdir}'}
 
 
 def dependency_metadata(library):
@@ -168,6 +200,7 @@ if __name__ == '__main__':
     parser.add_argument('--directory', type=Path, required=True)
     parser.add_argument('--log', type=Path)
     parser.add_argument('--published', type=Path)
+    parser.add_argument('--pkg-config', type=Path)
     parser.add_argument('--icu', type=Path)
     parser.add_argument('--nix-minimum')
     parser.add_argument('--core-stubs', type=Path)
@@ -182,5 +215,9 @@ if __name__ == '__main__':
     else:
         context = json.loads((args.directory / 'link-environment.json').read_text())
         assert args.published is not None, 'published library required for assessment'
-        result = assess(context, args.log.read_text(), dependency_metadata(args.published))
+        dependencies = dependency_metadata(args.published)
+        result = assess(context, args.log.read_text(), dependencies)
+        if args.pkg_config is not None:
+            result['linkerContract'] = stage_linker_contract(
+                args.published, args.pkg_config, dependencies[0].get('installName'))
         (args.directory / 'deployment.json').write_text(json.dumps(result, indent=2) + '\n')
