@@ -271,10 +271,14 @@ in
     import ../design/icu-store/probe.nix
       {
         inherit pkgs;
-        app = ((build.override {
-          dotnetCorePackages = pkgs.dotnetCorePackages // currentToolchain;
-          darwinAppLocalIcu = null;
-        }) { src = ./fixtures/current; }).packages.App;
+        app =
+          (
+            (build.override {
+              dotnetCorePackages = pkgs.dotnetCorePackages // currentToolchain;
+              darwinAppLocalIcu = null;
+            })
+              { src = ./fixtures/current; }
+          ).packages.App;
         runtime = currentToolchain.runtime_10_0;
       };
   current-app-runs =

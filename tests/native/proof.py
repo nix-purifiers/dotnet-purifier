@@ -34,9 +34,10 @@ for index,item in enumerate(spec):
  # Concurrent requests need not produce one distinct collection each.
  assert counter()>parallel_before, 'concurrent managed calls performed no collection'
  print(json.dumps({'value':item['value'],'observedCollections':counter()-before}),flush=True)
- rows.append({'value':item['value'],'library':catalog['libraries']['answer'],'producer':catalog['producer'],'nativeSha256':model['nativeSha256'],'managedSha256':model['managedSha256'],'foreignThreadGcCalls':100,'managedCollectionsObserved':counter()>before,'dependency':'Microsoft.Extensions.Primitives','cffi':[foreign.native_answer(0),foreign.native_answer(1)]})
+ rows.append({'value':item['value'],'library':catalog['libraries']['answer'],'producer':str(root),'producerIdentity':catalog['producer'],'nativeSha256':model['nativeSha256'],'managedSha256':model['managedSha256'],'foreignThreadGcCalls':100,'managedCollectionsObserved':counter()>before,'dependency':'Microsoft.Extensions.Primitives','cffi':[foreign.native_answer(0),foreign.native_answer(1)]})
  libraries.append(catalog['libraries']['answer']+' '+str(item['value'])+' '+item['javaArgs']+' '+catalog['pkgConfigDirectories'][0])
 assert rows[0]['producer']!=rows[1]['producer']
+assert rows[0]['producerIdentity']!=rows[1]['producerIdentity']
 assert rows[0]['nativeSha256']!=rows[1]['nativeSha256']
 assert rows[0]['managedSha256']!=rows[1]['managedSha256']
 # Retain both initialized runtimes and recheck after loading the second library.
