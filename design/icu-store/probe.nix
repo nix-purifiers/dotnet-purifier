@@ -4,6 +4,7 @@
 {
   pkgs,
   app,
+  stagedApp ? null,
   runtime,
 }:
 assert pkgs.stdenv.hostPlatform.isDarwin;
@@ -25,5 +26,9 @@ pkgs.runCommand "dotnet-current-icu-store-probe"
       --app ${app}/lib/App --dotnet ${pkgs.lib.getExe' runtime "dotnet"} \
       --icu ${pkgs.darwin.ICU}/lib --out "$out" \
       --identity-helper ${../../tests/runtime-identity.py} \
-      --link-helper ${../../pkgs/dotnet-native-products/link-context.py}
+      --link-helper ${../../pkgs/dotnet-native-products/link-context.py}${
+        pkgs.lib.optionalString (stagedApp != null) (
+          " " + "--staged-app ${stagedApp}/lib/App --staged-wrapper ${stagedApp}/bin/App"
+        )
+      }
   ''

@@ -80,13 +80,15 @@ def classify(row):
     return row
 
 
-def inventory(directory):
+def inventory(directory, declared_aliases=()):
     files = {}
     size = 0
     entries = 0
     for path in Path(directory).rglob('*'):
         entries += 1
         assert entries <= 2048, 'App entry count bound'
+        if path.relative_to(directory).as_posix() in declared_aliases:
+            continue
         assert not path.is_symlink(), ('unexpected input symlink', str(path))
         if path.is_dir():
             continue
@@ -109,6 +111,20 @@ def clone(source, target, expected):
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(data)
     assert inventory(target) == expected
+
+
+def location_cases(private_app, store_app, wrapper, foreign_cwd, dotnet, libraries, expected):
+    names = {library.name for library in libraries}
+    assert names.isdisjoint(expected), 'ICU alias collides with control files'
+    for directory in (private_app, store_app):
+        for library in libraries:
+            link = directory / library.name
+            assert link.is_symlink() and link.resolve(strict=True) == library.resolve(strict=True), link
+        assert inventory(directory, names) == expected, ('app file inventories differ', directory)
+    for location, app in (('private', private_app), ('store', store_app)):
+        for cwd_kind, cwd in (('foreign', foreign_cwd), ('app', app)):
+            yield (location, cwd_kind, [dotnet, str(app / 'App.dll')], cwd)
+    yield ('wrapper', 'foreign', [str(wrapper)], foreign_cwd)
 
 
 def probe(args):
@@ -179,6 +195,28 @@ def probe(args):
                 # Logs survive a failure elsewhere in flake-check; JSON is retained
                 # in the successful diagnostic output even for negative cases.
                 print('ICU_STORE_CASE ' + json.dumps(row), flush=True)
+            if args.staged_app is not None:
+                assert args.staged_wrapper is not None
+                # The last control has the same bytes and declared links as the
+                # staged package. Vary file location and cwd independently.
+                receipt['loaderCases'] = []
+                for location, cwd_kind, command, cwd in location_cases(
+                    directory, args.staged_app, args.staged_wrapper, Path.cwd(),
+                    args.dotnet, libraries, expected,
+                ):
+                    remaining = 120 - (time.monotonic() - started)
+                    assert remaining > 0, 'overall diagnostic deadline'
+                    loader_env = dict(os.environ)
+                    loader_env.pop('DOTNET_SYSTEM_GLOBALIZATION_APPLOCALICU', None)
+                    app_local = None if location == 'wrapper' else '78.1'
+                    if app_local is not None:
+                        loader_env['DOTNET_SYSTEM_GLOBALIZATION_APPLOCALICU'] = app_local
+                    row = dict(location=location, cwdKind=cwd_kind, appLocalInEnvironment=app_local)
+                    row.update(run(command, cwd, loader_env, timeout=min(15, remaining), limit=8192))
+                    receipt['loaderCases'].append(row)
+                    classify(row)
+                    save()
+                    print('ICU_LOADER_CASE ' + json.dumps(row), flush=True)
         receipt['complete'] = True
         receipt['storeCaseExpectedAppResult'] = receipt['cases'][-1]['expectedAppResult']
         # This is observational: the original required App test remains unchanged.
@@ -191,4 +229,6 @@ if __name__ == '__main__':
     for name in ('app', 'icu', 'out', 'identity-helper', 'link-helper'):
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--dotnet', required=True)
+    parser.add_argument('--staged-app', type=Path)
+    parser.add_argument('--staged-wrapper', type=Path)
     probe(parser.parse_args())

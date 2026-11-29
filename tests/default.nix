@@ -280,6 +280,7 @@ in
               { src = ./fixtures/current; }
           ).packages.App;
         runtime = currentToolchain.runtime_10_0;
+        stagedApp = current.packages.App;
       };
   current-app-runs =
     prints "current-app-runs" "${current.packages.App}/bin/App"

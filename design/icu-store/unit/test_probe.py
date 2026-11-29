@@ -11,6 +11,40 @@ probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)
 
 class BoundedProbe(unittest.TestCase):
+    def test_loader_matrix_varies_location_and_cwd_independently(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            private, staged, foreign = (root / name for name in ('private', 'store', 'foreign'))
+            for directory in (private, staged, foreign):
+                directory.mkdir()
+            for directory in (private, staged):
+                for name in ('App.dll', 'App.runtimeconfig.json', 'App.deps.json'):
+                    (directory / name).write_bytes(name.encode())
+            expected = probe.inventory(private)
+            library = root / 'libicuuc.78.1.dylib'
+            library.touch()
+            for directory in (private, staged):
+                (directory / library.name).symlink_to(library)
+            wrapper = root / 'wrapper'
+            def cases():
+                return list(probe.location_cases(private, staged, wrapper, foreign,
+                                                 '/declared/dotnet', [library], expected))
+            self.assertEqual(cases(), [
+                ('private', 'foreign', ['/declared/dotnet', str(private / 'App.dll')], foreign),
+                ('private', 'app', ['/declared/dotnet', str(private / 'App.dll')], private),
+                ('store', 'foreign', ['/declared/dotnet', str(staged / 'App.dll')], foreign),
+                ('store', 'app', ['/declared/dotnet', str(staged / 'App.dll')], staged),
+                ('wrapper', 'foreign', [str(wrapper)], foreign),
+            ])
+            (staged / 'extra').touch()
+            with self.assertRaisesRegex(AssertionError, 'inventories differ'):
+                cases()
+            (staged / 'extra').unlink()
+            (staged / library.name).unlink()
+            (staged / library.name).symlink_to(private / 'App.dll')
+            with self.assertRaises(AssertionError):
+                cases()
+
     def test_child_cwd_env_and_combined_output(self):
         with tempfile.TemporaryDirectory() as root:
             row = probe.run([sys.executable, '-c',
