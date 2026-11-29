@@ -12,6 +12,25 @@ INVARIANT = "System.Globalization.Invariant"
 LIBRARIES = ("icuuc", "icui18n", "icudata")
 
 
+def declare_native_icu(deps_text, assembly, library_names):
+    model = json.loads(deps_text)
+    target = model["targets"][model["runtimeTarget"]["name"]]
+    owners = [key for key, assets in target.items()
+              if assembly + ".dll" in assets.get("runtime", {})]
+    if len(owners) != 1:
+        raise ValueError(f"expected one active dependency entry for {assembly}.dll")
+    for assets in target.values():
+        existing = set(assets.get("native", {}))
+        existing.update(path for path, metadata in assets.get("runtimeTargets", {}).items()
+                        if metadata.get("assetType") == "native")
+        collisions = {Path(path).name.casefold() for path in existing}
+        if any(name.casefold() in collisions for name in library_names):
+            raise ValueError("published dependency manifest already declares an ICU asset")
+    native = target[owners[0]].setdefault("native", {})
+    native.update({name: {} for name in library_names})
+    return json.dumps(model, indent=2, ensure_ascii=False) + "\n"
+
+
 def stage(runtime_config, icu_root):
     properties = json.loads(runtime_config.read_text())["runtimeOptions"].get("configProperties", {})
     if APP_LOCAL in properties or properties.get(INVARIANT) is True:
@@ -40,8 +59,13 @@ def stage(runtime_config, icu_root):
             raise ValueError(f"published file conflicts with the declared ICU library: {name}")
         links.append((source, target))
 
+    assembly = runtime_config.name.removesuffix(".runtimeconfig.json")
+    deps = runtime_config.with_name(assembly + ".deps.json")
+    updated_deps = declare_native_icu(deps.read_text(), assembly,
+                                      [target.name for _, target in links])
     for source, target in links:
         target.symlink_to(source)
+    deps.write_text(updated_deps)
     return version
 
 

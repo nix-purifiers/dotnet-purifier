@@ -28,7 +28,9 @@ pkgs.runCommand "dotnet-current-icu-store-probe"
       --identity-helper ${../../tests/runtime-identity.py} \
       --link-helper ${../../pkgs/dotnet-native-products/link-context.py}${
         pkgs.lib.optionalString (stagedApp != null) (
-          " " + "--staged-app ${stagedApp}/lib/App --staged-wrapper ${stagedApp}/bin/App"
+          " "
+          + "--staged-app ${stagedApp}/lib/App --staged-wrapper ${stagedApp}/bin/App"
+          + " --deps-helper ${../../pkgs/build-dotnet-project/darwin-app-local-icu.py}"
         )
       }
   ''

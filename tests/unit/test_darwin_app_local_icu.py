@@ -26,6 +26,13 @@ class DarwinAppLocalIcuTests(unittest.TestCase):
         self.publish = root / "publish"
         self.publish.mkdir()
         self.config = self.publish / "App.runtimeconfig.json"
+        self.deps = self.publish / "App.deps.json"
+        self.target = ".NETCoreApp,Version=v10.0"
+        self.manifest = {"runtimeTarget": {"name": self.target}, "targets": {
+            self.target: {"App/1.0.0": {"runtime": {"App.dll": {}}},
+                          "Other/1.0.0": {"runtime": {"Other.dll": {}}}}},
+            "libraries": {"App/1.0.0": {"type": "project"}}}
+        self.deps.write_text(json.dumps(self.manifest))
         self.names = [f"lib{name}.78.1.dylib" for name in icu.LIBRARIES]
         for name in self.names:
             (self.lib / name).write_bytes(b"fixture")
@@ -42,13 +49,16 @@ class DarwinAppLocalIcuTests(unittest.TestCase):
             link = self.publish / name
             self.assertTrue(link.is_symlink())
             self.assertEqual(link.resolve(), self.lib / name)
+        self.manifest["targets"][self.target]["App/1.0.0"]["native"] = dict.fromkeys(self.names, {})
+        self.assertEqual(json.loads(self.deps.read_text()), self.manifest)
 
     def test_explicit_globalization_config_skips_even_without_provider(self):
         for properties in ({icu.APP_LOCAL: ""}, {icu.APP_LOCAL: "custom:80.1"},
                            {icu.INVARIANT: True}):
             self.configure(properties)
             self.assertIsNone(icu.stage(self.config, self.provider / "missing"))
-        self.assertEqual(list(self.publish.iterdir()), [self.config])
+        self.assertCountEqual(self.publish.iterdir(), [self.config, self.deps])
+        self.assertEqual(self.deps.read_text(), json.dumps(self.manifest))
 
     def test_conflict_missing_library_and_escape_leave_no_partial_links(self):
         last = self.names[-1]
@@ -64,13 +74,27 @@ class DarwinAppLocalIcuTests(unittest.TestCase):
         (self.lib / last).symlink_to(self.config)
         with self.assertRaisesRegex(ValueError, "outside the declared provider"):
             icu.stage(self.config, self.provider)
-        self.assertEqual(list(self.publish.iterdir()), [self.config])
+        self.assertCountEqual(self.publish.iterdir(), [self.config, self.deps])
 
     def test_ambiguous_provider_versions_leave_no_links(self):
         (self.lib / "libicuuc.79.2.dylib").write_bytes(b"fixture")
         with self.assertRaisesRegex(ValueError, "one declared"):
             icu.stage(self.config, self.provider)
-        self.assertEqual(list(self.publish.iterdir()), [self.config])
+        self.assertCountEqual(self.publish.iterdir(), [self.config, self.deps])
+
+    def test_manifest_collision_or_missing_owner_precedes_staging(self):
+        target = self.manifest["targets"][self.target]
+        target["Other/1.0.0"]["runtimeTargets"] = {
+            "runtimes/osx-arm64/native/" + self.names[0]: {"assetType": "native"}}
+        self.deps.write_text(json.dumps(self.manifest))
+        with self.assertRaisesRegex(ValueError, "already declares"):
+            icu.stage(self.config, self.provider)
+        del target["App/1.0.0"]
+        self.deps.write_text(json.dumps(self.manifest))
+        with self.assertRaisesRegex(ValueError, "one active dependency entry"):
+            icu.stage(self.config, self.provider)
+        self.assertCountEqual(self.publish.iterdir(), [self.config, self.deps])
+        self.assertEqual(self.deps.read_text(), json.dumps(self.manifest))
 
 
 class FrameworkAppWrapperTests(unittest.TestCase):

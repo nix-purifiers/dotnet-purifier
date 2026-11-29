@@ -197,12 +197,26 @@ def probe(args):
                 print('ICU_STORE_CASE ' + json.dumps(row), flush=True)
             if args.staged_app is not None:
                 assert args.staged_wrapper is not None
+                loader_inventory = expected
+                if args.deps_helper is not None:
+                    deps_helper = load('icu_deps', args.deps_helper)
+                    deps = directory / 'App.deps.json'
+                    manifest = deps_helper.declare_native_icu(
+                        deps.read_text(), 'App', [library.name for library in libraries])
+                    # Change only the private copy, after recording all four
+                    # undeclared controls. Match the staged package exactly.
+                    deps.write_text(manifest)
+                    content = deps.read_bytes()
+                    loader_inventory = dict(expected, **{'App.deps.json': {
+                        'size': len(content), 'sha256': hashlib.sha256(content).hexdigest()}})
+                    receipt['loaderNativeAssets'] = [library.name for library in libraries]
+                    receipt['loaderDepsSha256'] = loader_inventory['App.deps.json']['sha256']
                 # The last control has the same bytes and declared links as the
                 # staged package. Vary file location and cwd independently.
                 receipt['loaderCases'] = []
                 for location, cwd_kind, command, cwd in location_cases(
                     directory, args.staged_app, args.staged_wrapper, Path.cwd(),
-                    args.dotnet, libraries, expected,
+                    args.dotnet, libraries, loader_inventory,
                 ):
                     remaining = 120 - (time.monotonic() - started)
                     assert remaining > 0, 'overall diagnostic deadline'
@@ -231,4 +245,5 @@ if __name__ == '__main__':
     parser.add_argument('--dotnet', required=True)
     parser.add_argument('--staged-app', type=Path)
     parser.add_argument('--staged-wrapper', type=Path)
+    parser.add_argument('--deps-helper', type=Path)
     probe(parser.parse_args())
